@@ -116,6 +116,7 @@ small{color:var(--dim)}
     <div style="display:flex;align-items:center;gap:10px"><b id="npTitle" style="flex:1;color:var(--cy)">재생 중</b>
       <button type="button" id="npPrev" aria-label="이전 곡">◀◀</button><button type="button" id="npNext" aria-label="다음 곡">▶▶</button></div>
     <audio id="audio" controls style="width:100%;margin-top:8px"></audio>
+    <button type="button" id="tapPlay" class="go" style="display:none;width:100%;margin-top:8px;min-height:56px;font-size:18px">▶ 눌러서 재생</button>
   </div>
 
   <details id="songsBox">
@@ -349,6 +350,16 @@ async function chat(text){
 /* ---------- 내 노래 ---------- */
 let songs=store.get("jv_songs",[]),cur=-1;
 const audio=$("audio");
+/* 휴대폰은 화면을 한 번이라도 눌러야 소리를 낼 수 있어서, 첫 터치 때 플레이어를 미리 "깨워" 둠 */
+const SILENT="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+let unlocked=false;
+function unlockAudio(){if(unlocked||(audio.src&&!audio.paused))return;const had=audio.src;
+  if(!had)audio.src=SILENT;audio.play().then(()=>{unlocked=true;if(!had){audio.pause()}}).catch(()=>{})}
+["pointerdown","touchstart","keydown"].forEach(ev=>document.addEventListener(ev,unlockAudio,{passive:true}));
+function needTap(){$("tapPlay").style.display="block";setState("휴대폰이 자동 재생을 막았어요. ▶ 눌러서 재생을 눌러주세요.");
+  const once=()=>{document.removeEventListener("pointerdown",once);audio.play().then(()=>{$("tapPlay").style.display="none";setState("재생 중: "+(songs[cur]||{}).n)}).catch(()=>{})};
+  document.addEventListener("pointerdown",once)}
+$("tapPlay").onclick=()=>audio.play().then(()=>{$("tapPlay").style.display="none"}).catch(()=>{});
 function songSrc(u){u=u.trim();let m=u.match(/suno\.(?:com|ai)\/song\/([0-9a-f-]{36})/i)||u.match(/^([0-9a-f-]{36})$/i);
   if(m)return {audio:`https://cdn1.suno.ai/${m[1]}.mp3`,page:`https://suno.com/song/${m[1]}`};
   if(/\.(mp3|m4a|wav|ogg)(\?|$)/i.test(u))return {audio:u,page:u};
@@ -359,7 +370,9 @@ function playSong(i,announce){
   cur=(i+songs.length)%songs.length;const g=songs[cur],src=songSrc(g.u);
   if(!src.audio)return reply(`${g.n}은 링크에서 바로 재생할 수 없어서 수노에서 엽니다.`,()=>open(src.page,g.n));
   $("player").style.display="block";$("npTitle").textContent="♪ "+g.n;audio.src=src.audio;
-  const go=()=>audio.play().then(()=>setState("재생 중: "+g.n)).catch(()=>setState("화면의 ▶ 재생 버튼을 한 번 눌러주세요."));
+  $("tapPlay").style.display="none";
+  const ok=()=>{unlocked=true;setState("재생 중: "+g.n)};
+  const go=()=>setTimeout(()=>audio.play().then(ok).catch(()=>setTimeout(()=>audio.play().then(ok).catch(needTap),900)),300);
   if(announce===false)return go();
   reply(`${g.n} 틀어드릴게요.`,go);
 }
