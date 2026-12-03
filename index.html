@@ -123,7 +123,7 @@ small{color:var(--dim)}
     <summary>내 노래</summary>
     <div id="songs"></div>
     <div class="bar"><button type="button" id="songAdd">+ 노래 추가</button></div>
-    <small>수노에서 곡을 열고 <b>공유 → 링크 복사</b>한 주소를 넣으세요. "빨간 우체통 틀어줘", "내 노래 틀어줘", "다음 곡", "멈춰"라고 말하면 돼요.</small>
+    <small>수노 <b>곡 하나</b>의 주소(suno.com/song/…)를 넣으면 JARVIS가 직접 재생해요. 재생목록 주소는 수노 화면만 열려요. "빨간 우체통 틀어줘", "내 노래 틀어줘", "다음 곡", "멈춰"라고 말하면 돼요.</small>
   </details>
 
   <details id="tilesBox">
@@ -154,9 +154,11 @@ small{color:var(--dim)}
   <form method="dialog" id="songForm" style="display:block">
     <strong>내 노래 추가</strong>
     <label for="sgName">노래 제목 (말로 부를 이름)</label>
-    <input id="sgName" required placeholder="예: 빨간 우체통">
+    <input id="sgName" placeholder="예: 빨간 우체통">
     <label for="sgUrl">수노 링크 또는 mp3 주소</label>
-    <input id="sgUrl" required placeholder="https://suno.com/song/...">
+    <input id="sgUrl" placeholder="https://suno.com/song/...">
+    <label for="sgBulk">또는 여러 곡 한 번에 (한 줄에 "제목 링크")</label>
+    <textarea id="sgBulk" rows="5" placeholder="빨간 우체통 https://suno.com/song/...&#10;막걸리 한 사발 https://suno.com/song/..."></textarea>
     <div class="row"><button type="button" id="sgCancel">취소</button><button class="go" type="submit">저장</button></div>
   </form>
 </dialog>
@@ -380,9 +382,13 @@ audio.addEventListener("ended",()=>{if(songs.length>1)playSong(cur+1,false)});
 $("npNext").onclick=()=>playSong(cur+1,false);$("npPrev").onclick=()=>playSong(cur-1,false);
 $("songs").addEventListener("click",e=>{const p=e.target.closest("[data-play]"),d=e.target.closest("[data-sdel]");
   if(p)playSong(+p.dataset.play,false);if(d){songs.splice(+d.dataset.sdel,1);store.set("jv_songs",songs);renderSongs()}});
-$("songAdd").onclick=()=>{$("sgName").value="";$("sgUrl").value="";try{$("songDlg").showModal()}catch(e){$("songDlg").setAttribute("open","")}};
+$("songAdd").onclick=()=>{$("sgName").value="";$("sgUrl").value="";$("sgBulk").value="";try{$("songDlg").showModal()}catch(e){$("songDlg").setAttribute("open","")}};
 $("sgCancel").onclick=()=>$("songDlg").close();
-$("songForm").addEventListener("submit",()=>{const n=$("sgName").value.trim(),u=$("sgUrl").value.trim();if(n&&u){songs.push({n,u});store.set("jv_songs",songs);renderSongs()}});
+$("songForm").addEventListener("submit",()=>{
+  const n=$("sgName").value.trim(),u=$("sgUrl").value.trim();if(n&&u)songs.push({n,u});
+  for(const line of $("sgBulk").value.split(/\n+/)){const m=line.match(/(https?:\/\/\S+|[0-9a-f]{8}-[0-9a-f-]{27})/i);if(!m)continue;
+    const title=line.replace(m[0],"").replace(/[|,\-–:]+\s*$/,"").replace(/^\s*[|,\-–:]+/,"").trim()||("노래 "+(songs.length+1));songs.push({n:title,u:m[0]})}
+  store.set("jv_songs",songs);renderSongs()});
 function findSong(t){const k=squash(t);let best=-1,bl=0;songs.forEach((g,i)=>{const n=squash(g.n);if(n&&k.includes(n)&&n.length>bl){best=i;bl=n.length}});
   if(best>=0)return best;
   const head=squash(t.replace(/\s*(노래|곡|을|를|좀)?\s*(틀어|재생|들려|불러)\S*.*$/,""));if(!head)return -1;
