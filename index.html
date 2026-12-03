@@ -67,6 +67,7 @@ summary{cursor:pointer;color:var(--cy);font-weight:700;padding:8px 0}
 dialog{background:var(--panel);color:var(--ink);border:1px solid var(--cy);border-radius:16px;width:min(92vw,440px);padding:18px}
 dialog::backdrop{background:#000b}
 #dlgForm,#setForm{display:block}
+.song{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}.song span{flex:1;overflow-wrap:anywhere}.song button{min-height:36px;padding:0 10px}
 dialog label{display:block;font-size:14px;color:var(--dim);margin:12px 0 4px}
 .row{display:flex;gap:8px;margin-top:16px}.row>*{flex:1}
 .chk{display:flex;align-items:center;gap:10px;margin-top:12px;color:var(--ink)}
@@ -111,6 +112,19 @@ small{color:var(--dim)}
   </form>
   <p class="hint">예) "수노 열어줘" · "엄마한테 문자 보내줘" · "내 채널 이름은 ○○이야 기억해" · "노래 제목 추천해줘"</p>
 
+  <div id="player" style="display:none;margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--panel)">
+    <div style="display:flex;align-items:center;gap:10px"><b id="npTitle" style="flex:1;color:var(--cy)">재생 중</b>
+      <button type="button" id="npPrev" aria-label="이전 곡">◀◀</button><button type="button" id="npNext" aria-label="다음 곡">▶▶</button></div>
+    <audio id="audio" controls style="width:100%;margin-top:8px"></audio>
+  </div>
+
+  <details id="songsBox">
+    <summary>내 노래</summary>
+    <div id="songs"></div>
+    <div class="bar"><button type="button" id="songAdd">+ 노래 추가</button></div>
+    <small>수노에서 곡을 열고 <b>공유 → 링크 복사</b>한 주소를 넣으세요. "빨간 우체통 틀어줘", "내 노래 틀어줘", "다음 곡", "멈춰"라고 말하면 돼요.</small>
+  </details>
+
   <details id="tilesBox">
     <summary>바로가기 버튼</summary>
     <div class="grid" id="grid"></div>
@@ -129,7 +143,20 @@ small{color:var(--dim)}
     <label for="fUrl">주소 또는 전화번호</label>
     <input id="fUrl" required placeholder="예: blog.naver.com 또는 010-1234-5678">
     <small>전화번호를 넣으면 "○○한테 문자/전화해줘"로 쓸 수 있어요.</small>
+    <label for="fAl">다르게 부르는 말 (쉼표로 구분, 없어도 돼요)</label>
+    <input id="fAl" placeholder="예: 스노우, 슈노">
     <div class="row"><button type="button" id="cancel">취소</button><button class="go" type="submit">저장</button></div>
+  </form>
+</dialog>
+
+<dialog id="songDlg">
+  <form method="dialog" id="songForm" style="display:block">
+    <strong>내 노래 추가</strong>
+    <label for="sgName">노래 제목 (말로 부를 이름)</label>
+    <input id="sgName" required placeholder="예: 빨간 우체통">
+    <label for="sgUrl">수노 링크 또는 mp3 주소</label>
+    <input id="sgUrl" required placeholder="https://suno.com/song/...">
+    <div class="row"><button type="button" id="sgCancel">취소</button><button class="go" type="submit">저장</button></div>
   </form>
 </dialog>
 
@@ -143,6 +170,11 @@ small{color:var(--dim)}
     <input id="sName" placeholder="주인님">
     <div class="chk"><input type="checkbox" id="sAuto"><label for="sAuto" style="margin:0">앱을 열면 바로 듣기</label></div>
     <div class="chk"><input type="checkbox" id="sVoice"><label for="sVoice" style="margin:0">목소리로 대답하기</label></div>
+    <label>잘못 알아들을 때 고치기</label>
+    <div style="display:flex;gap:8px"><select id="alApp" style="flex:1;min-height:44px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:0 8px;font:15px 'Noto Sans KR'"></select>
+      <input id="alWord" placeholder="들린 말 (예: 스노우)" style="flex:1"></div>
+    <button type="button" id="alAdd" style="margin-top:8px;width:100%">이 말도 이 앱으로 알아듣기</button>
+    <small id="alInfo"></small>
     <label>기억하고 있는 것</label>
     <ul class="mem" id="memList"></ul>
     <div class="row"><button class="go" type="submit">닫기</button></div>
@@ -161,7 +193,11 @@ const DEFAULTS=[
   {n:"유튜브",u:"https://www.youtube.com"},{n:"네이버",u:"https://m.naver.com"}
 ];
 const store={get(k,f){try{const v=localStorage.getItem(k);return v===null?f:JSON.parse(v)}catch(e){return f}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const ALIAS={"수노":["스노우","스노","수노우","슈노","순노","수누","suno"],"유튜브 스튜디오":["유튜브스튜디오","스튜디오"],
+  "스마트스토어":["스마트 스토어","스토어"],"제미나이":["제미니","gemini"],"챗GPT":["챗지피티","지피티","chatgpt","챗gpt"],
+  "클로드":["claude","클로우드"],"네이버 블로그":["블로그"],"Pixabay":["픽사베이","픽사"],"원격 PC":["원격","원격피씨","원격 피씨","집 컴퓨터","집컴퓨터"]};
 let apps=store.get("jv_apps",DEFAULTS);
+for(const a of apps)if(!a.al&&ALIAS[a.n])a.al=ALIAS[a.n].slice();
 if(!store.get("jv_v3",false)){for(const d of DEFAULTS)if(!apps.some(a=>a.n===d.n||a.u===d.u))apps.push(d);store.set("jv_v3",true);store.set("jv_apps",apps)}
 let who=store.get("jv_name","주인님"),key=store.get("jv_gkey",""),autoListen=store.get("jv_auto",true),voiceOn=store.get("jv_voice",true);
 let memory=store.get("jv_mem",[]),history=[],editing=false,listening=false,rec=null;
@@ -201,24 +237,45 @@ function listen(){
   if(!SR){setState("이 브라우저는 음성 인식을 지원하지 않아요. 크롬으로 열어주세요.");return}
   if(listening){try{rec.stop()}catch(e){}return}
   try{speechSynthesis.cancel()}catch(e){}
-  rec=new SR();rec.lang="ko-KR";rec.interimResults=true;rec.maxAlternatives=1;
-  let live=null,final="";
+  rec=new SR();rec.lang="ko-KR";rec.interimResults=true;rec.maxAlternatives=5;
+  let live=null,final="",alts=[];
   rec.onstart=()=>{listening=true;mode("listen");setState("듣고 있어요…")};
-  rec.onresult=e=>{let t="";for(const r of e.results){t+=r[0].transcript;if(r.isFinal)final=t}
+  rec.onresult=e=>{let t="";for(const r of e.results){t+=r[0].transcript;if(r.isFinal){final=t;alts=[...r].slice(1).map(x=>x.transcript)}}
     if(!live)live=bubble(t,"me",true);else live.textContent=t};
   rec.onerror=e=>{listening=false;mode("");if(live&&!final){live.remove();live=null}
     setState(e.error==="not-allowed"?"마이크 권한을 허용해주세요 (주소창 왼쪽 자물쇠 → 권한).":e.error==="no-speech"?"말씀이 들리지 않았어요. 마이크를 눌러 다시 말해주세요.":"다시 한 번 마이크를 눌러주세요.")};
   rec.onend=()=>{listening=false;if(document.body.classList.contains("listen"))mode("");
     const text=(final||(live&&live.textContent)||"").trim();
     if(live){live.classList.remove("live");if(!text)live.remove()}
-    if(text)handle(text,true);else if(!$("state").textContent.includes("권한"))setState("마이크를 누르고 말씀하세요.")};
+    if(text)handle(text,true,alts);else if(!$("state").textContent.includes("권한"))setState("마이크를 누르고 말씀하세요.")};
   try{rec.start()}catch(e){setState("마이크를 눌러 다시 시도해주세요.")}
 }
 
 /* ---------- 명령 처리 ---------- */
 function open(url,label){setState(label+" 여는 중…");setTimeout(()=>{location.href=url},700)}
-function findApp(t){const k=squash(t);let best=null;for(const a of apps){const n=squash(a.n);if(n&&k.includes(n)&&(!best||n.length>squash(best.n).length))best=a}return best}
-async function handle(text,spoken){
+function jamo(s){let o="";for(const ch of s){const c=ch.charCodeAt(0)-0xAC00;if(c>=0&&c<11172){o+=String.fromCharCode(0x1100+Math.floor(c/588),0x1161+Math.floor(c%588/28));if(c%28)o+=String.fromCharCode(0x11A7+c%28)}else o+=ch}return o}
+function lev(a,b){const m=a.length,n=b.length;let d=Array.from({length:n+1},(_,j)=>j);for(let i=1;i<=m;i++){let prev=d[0];d[0]=i;for(let j=1;j<=n;j++){const t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=t}}return d[n]}
+const namesOf=a=>[a.n].concat(a.al||[]).map(squash).filter(Boolean);
+function findApp(t,fuzzy){
+  const k=squash(t);let best=null,bl=0;
+  for(const a of apps)for(const n of namesOf(a))if(k.includes(n)&&n.length>bl){best=a;bl=n.length}
+  if(best||!fuzzy)return best;
+  // 발음이 조금 달라도: 말한 앞부분(명령어 빼고)과 이름을 자모 단위로 비교
+  const head=squash(t.replace(/\s*(좀|을|를|앱|어플)?\s*(열어|켜|실행|틀어|들어가|보여)\S*.*$/,""));
+  if(!head)return null;
+  let score=0;
+  for(const a of apps)for(const n of namesOf(a)){const A=jamo(head),B=jamo(n);const sim=1-lev(A,B)/Math.max(A.length,B.length);if(sim>score){score=sim;best=a}}
+  return score>=0.6?best:null;
+}
+function learn(app,heard){const h=squash(heard.replace(/\s*(좀|을|를|앱|어플)?\s*(열어|켜|실행|틀어|들어가|보여)\S*.*$/,""));
+  if(h&&!namesOf(app).includes(h)){app.al=(app.al||[]).concat(h);store.set("jv_apps",apps)}}
+async function routeApp(t){
+  const list=apps.filter(a=>!phoneOf(a)).map(a=>a.n);
+  const ans=await gemini([{role:"user",parts:[{text:`음성 인식으로 받아 적은 말이라 발음이 틀릴 수 있어: "${t}"\n열 수 있는 앱 목록: ${list.join(", ")}\n이 말이 목록 중 어떤 앱을 열어달라는 뜻인지 골라. 확실하지 않으면 null.\nJSON만 답해: {"app":"앱이름 또는 null"}`}]}],
+    "너는 음성 명령을 앱 이름에 연결하는 도우미다. JSON만 출력한다.",{temperature:0,responseMimeType:"application/json"});
+  try{const j=JSON.parse(ans.replace(/^```(json)?|```$/g,""));return apps.find(a=>a.n===j.app)||null}catch(e){return null}
+}
+async function handle(text,spoken,alts){
   if(!spoken)bubble(text,"me");
   const t=text.trim(),k=squash(t);
   // 기억하기
@@ -229,6 +286,15 @@ async function handle(text,spoken){
   // 시간·날짜
   if(/몇시|지금시간/.test(k)){const d=new Date();const h=d.getHours();return reply(`지금은 ${h<12?"오전":"오후"} ${h%12||12}시 ${d.getMinutes()}분입니다.`)}
   if(/오늘(며칠|날짜|무슨요일)|몇월며칠/.test(k)){const d=new Date();return reply(`오늘은 ${d.getMonth()+1}월 ${d.getDate()}일 ${"일월화수목금토"[d.getDay()]}요일입니다.`)}
+  // 음악
+  if(/^(멈춰|정지|그만|일시정지|노래꺼|노래멈춰|음악꺼|음악멈춰)/.test(k)&&!audio.paused){audio.pause();return reply("멈췄습니다.")}
+  if(/다음곡|다음노래|넘겨/.test(k))return playSong(cur+1);
+  if(/이전곡|이전노래|앞곡/.test(k))return playSong(cur-1);
+  if(/틀어|재생|들려줘|들려|플레이/.test(k)&&!/유튜브|수노열/.test(k)){
+    const si=findSong(t);
+    if(si>=0)return playSong(si);
+    if(/내노래|노래|음악|플레이리스트/.test(k))return playSong(Math.floor(Math.random()*Math.max(1,songs.length)));
+  }
   // 문자·전화
   const contact=apps.find(a=>phoneOf(a)&&k.includes(squash(a.n)));
   if(/문자/.test(k)){
@@ -240,9 +306,15 @@ async function handle(text,spoken){
     if(contact)return reply(`${contact.n}에게 전화를 겁니다.`,()=>open("tel:"+phoneOf(contact),"전화"));
     if(/열어|켜|걸어/.test(k))return reply("전화 앱을 엽니다.",()=>open("tel:","전화"));
   }
-  // 앱·사이트 열기
-  const app=findApp(t);
-  if(app&&/열어|켜|실행|들어가|가줘|보여/.test(k))return reply(`${app.n} 열겠습니다.`,()=>open(fixUrl(app.u),app.n));
+  // 앱·사이트 열기 (들린 후보 여러 개 + 비슷한 발음까지)
+  const wantsOpen=/열어|켜|실행|들어가|가줘|보여|틀어/.test(k);
+  let app=null;
+  for(const c of [t].concat(alts||[])){app=findApp(c,false);if(app)break}
+  if(!app&&wantsOpen)app=findApp(t,true);
+  if(app&&wantsOpen){if(!namesOf(app).some(n=>k.includes(n)))learn(app,t);return reply(`${app.n} 열겠습니다.`,()=>open(fixUrl(app.u),app.n))}
+  if(wantsOpen&&key){mode("think");setState("어떤 앱인지 찾는 중…");
+    try{const a=await routeApp(t);mode("");if(a){learn(a,t);return reply(`${a.n} 열겠습니다.`,()=>open(fixUrl(a.u),a.n))}}catch(e){mode("")}
+    return reply("어떤 앱인지 잘 모르겠어요. 바로가기 버튼에 있는 이름으로 다시 말씀해주세요.")}
   // 검색
   m=t.match(/^(.+?)\s*(?:검색해줘|검색해|찾아줘|검색)$/);
   if(m)return reply(`"${m[1]}" 검색하겠습니다.`,()=>open("https://www.google.com/search?q="+encodeURIComponent(m[1]),"검색"));
@@ -252,15 +324,12 @@ async function handle(text,spoken){
   try{const ans=await chat(t);mode("");history.push({role:"user",text:t},{role:"model",text:ans});history=history.slice(-12);reply(ans)}
   catch(e){mode("");reply("죄송합니다. 지금은 답을 가져오지 못했어요. "+(String(e.message||e).includes("API key")?"Gemini 키를 확인해주세요.":"잠시 후 다시 말씀해주세요."))}
 }
-async function chat(text){
-  const sys=`너는 아이언맨의 자비스 같은 한국어 개인 비서 "자비스"다. 사용자를 "${who}"라고 부른다. 공손하고 차분하게, 휴대폰에서 소리 내어 읽기 좋게 2~4문장으로 짧게 답한다. 목록이 필요하면 짧은 줄로만. 이모지와 마크다운 기호는 쓰지 않는다. 현재 시각: ${new Date().toLocaleString("ko-KR")}.`+
-    (memory.length?`\n사용자에 대해 기억하는 것:\n- ${memory.join("\n- ")}`:"");
-  const contents=history.map(h=>({role:h.role,parts:[{text:h.text}]})).concat([{role:"user",parts:[{text}]}]);
+async function gemini(contents,sys,cfg){
   let last;
   for(const model of["gemini-flash-latest","gemini-2.5-flash","gemini-flash-lite-latest"]){
     try{
       const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents,generationConfig:{temperature:.7,maxOutputTokens:400}})});
+        body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents,generationConfig:Object.assign({temperature:.7,maxOutputTokens:400},cfg||{})})});
       const j=await r.json();
       if(!r.ok)throw new Error((j.error&&j.error.message)||r.status);
       const out=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||"").join("").trim();
@@ -270,6 +339,42 @@ async function chat(text){
   }
   throw last;
 }
+async function chat(text){
+  const sys=`너는 아이언맨의 자비스 같은 한국어 개인 비서 "자비스"다. 사용자를 "${who}"라고 부른다. 공손하고 차분하게, 휴대폰에서 소리 내어 읽기 좋게 2~4문장으로 짧게 답한다. 목록이 필요하면 짧은 줄로만. 이모지와 마크다운 기호는 쓰지 않는다. 너는 앱을 직접 열거나 문자를 보낼 수 없으니 "열겠습니다", "보냈습니다"처럼 하지 않은 일을 했다고 말하지 않는다. 현재 시각: ${new Date().toLocaleString("ko-KR")}.`+
+    (memory.length?`\n사용자에 대해 기억하는 것:\n- ${memory.join("\n- ")}`:"");
+  const contents=history.map(h=>({role:h.role,parts:[{text:h.text}]})).concat([{role:"user",parts:[{text}]}]);
+  return gemini(contents,sys);
+}
+
+/* ---------- 내 노래 ---------- */
+let songs=store.get("jv_songs",[]),cur=-1;
+const audio=$("audio");
+function songSrc(u){u=u.trim();let m=u.match(/suno\.(?:com|ai)\/song\/([0-9a-f-]{36})/i)||u.match(/^([0-9a-f-]{36})$/i);
+  if(m)return {audio:`https://cdn1.suno.ai/${m[1]}.mp3`,page:`https://suno.com/song/${m[1]}`};
+  if(/\.(mp3|m4a|wav|ogg)(\?|$)/i.test(u))return {audio:u,page:u};
+  return {audio:null,page:u}}
+function renderSongs(){$("songs").innerHTML=songs.length?songs.map((g,i)=>`<div class="song"><span>${esc(g.n)}</span><button type="button" data-play="${i}">▶</button><button type="button" data-sdel="${i}">×</button></div>`).join(""):"<p><small>아직 노래가 없어요.</small></p>"}
+function playSong(i,announce){
+  if(!songs.length)return reply("내 노래 목록이 비어 있어요. '내 노래'에서 수노 링크를 추가해주세요.");
+  cur=(i+songs.length)%songs.length;const g=songs[cur],src=songSrc(g.u);
+  if(!src.audio)return reply(`${g.n}은 링크에서 바로 재생할 수 없어서 수노에서 엽니다.`,()=>open(src.page,g.n));
+  $("player").style.display="block";$("npTitle").textContent="♪ "+g.n;audio.src=src.audio;
+  const go=()=>audio.play().then(()=>setState("재생 중: "+g.n)).catch(()=>setState("화면의 ▶ 재생 버튼을 한 번 눌러주세요."));
+  if(announce===false)return go();
+  reply(`${g.n} 틀어드릴게요.`,go);
+}
+audio.addEventListener("ended",()=>{if(songs.length>1)playSong(cur+1,false)});
+$("npNext").onclick=()=>playSong(cur+1,false);$("npPrev").onclick=()=>playSong(cur-1,false);
+$("songs").addEventListener("click",e=>{const p=e.target.closest("[data-play]"),d=e.target.closest("[data-sdel]");
+  if(p)playSong(+p.dataset.play,false);if(d){songs.splice(+d.dataset.sdel,1);store.set("jv_songs",songs);renderSongs()}});
+$("songAdd").onclick=()=>{$("sgName").value="";$("sgUrl").value="";try{$("songDlg").showModal()}catch(e){$("songDlg").setAttribute("open","")}};
+$("sgCancel").onclick=()=>$("songDlg").close();
+$("songForm").addEventListener("submit",()=>{const n=$("sgName").value.trim(),u=$("sgUrl").value.trim();if(n&&u){songs.push({n,u});store.set("jv_songs",songs);renderSongs()}});
+function findSong(t){const k=squash(t);let best=-1,bl=0;songs.forEach((g,i)=>{const n=squash(g.n);if(n&&k.includes(n)&&n.length>bl){best=i;bl=n.length}});
+  if(best>=0)return best;
+  const head=squash(t.replace(/\s*(노래|곡|을|를|좀)?\s*(틀어|재생|들려|불러)\S*.*$/,""));if(!head)return -1;
+  let sc=0;songs.forEach((g,i)=>{const A=jamo(head),B=jamo(squash(g.n));const v=1-lev(A,B)/Math.max(A.length,B.length);if(v>sc){sc=v;best=i}});
+  return sc>=0.6?best:-1}
 
 /* ---------- 바로가기 ---------- */
 function render(){
@@ -282,18 +387,22 @@ function render(){
 }
 function renderMem(){$("memList").innerHTML=memory.length?memory.map((m,i)=>`<li><span>${esc(m)}</span><button type="button" data-mem="${i}">지우기</button></li>`).join(""):"<li><span>아직 없어요. \"○○ 기억해\"라고 말해보세요.</span></li>"}
 $("grid").addEventListener("click",e=>{const d=e.target.closest("[data-del]");if(d){e.preventDefault();e.stopPropagation();apps.splice(+d.dataset.del,1);store.set("jv_apps",apps);render();return}if(editing)e.preventDefault()});
-$("addBtn").onclick=()=>{$("fName").value="";$("fUrl").value="";try{$("dlg").showModal()}catch(e){$("dlg").setAttribute("open","")}};
+$("addBtn").onclick=()=>{$("fName").value="";$("fUrl").value="";$("fAl").value="";try{$("dlg").showModal()}catch(e){$("dlg").setAttribute("open","")}};
 $("cancel").onclick=()=>$("dlg").close();
-$("dlgForm").addEventListener("submit",()=>{const n=$("fName").value.trim(),u=$("fUrl").value.trim();if(n&&u){apps.push({n,u:fixUrl(u)});store.set("jv_apps",apps);render()}});
+$("dlgForm").addEventListener("submit",()=>{const n=$("fName").value.trim(),u=$("fUrl").value.trim(),al=$("fAl").value.split(",").map(x=>x.trim()).filter(Boolean);if(n&&u){apps.push({n,u:fixUrl(u),al});store.set("jv_apps",apps);render()}});
 $("editBtn").onclick=()=>{editing=!editing;render()};
-$("setBtn").onclick=()=>{$("sKey").value=key;$("sName").value=who;$("sAuto").checked=autoListen;$("sVoice").checked=voiceOn;renderMem();try{$("setDlg").showModal()}catch(e){$("setDlg").setAttribute("open","")}};
+$("setBtn").onclick=()=>{$("sKey").value=key;$("sName").value=who;$("sAuto").checked=autoListen;$("sVoice").checked=voiceOn;renderMem();fillAl();try{$("setDlg").showModal()}catch(e){$("setDlg").setAttribute("open","")}};
+function fillAl(){$("alApp").innerHTML=apps.map((a,i)=>`<option value="${i}">${esc(a.n)}</option>`).join("");showAl()}
+function showAl(){const a=apps[+$("alApp").value];$("alInfo").textContent=a&&a.al&&a.al.length?"지금 알아듣는 말: "+a.al.join(", "):""}
+$("alApp").addEventListener("change",showAl);
+$("alAdd").onclick=()=>{const a=apps[+$("alApp").value],w=$("alWord").value.trim();if(a&&w){a.al=(a.al||[]).concat(squash(w));store.set("jv_apps",apps);$("alWord").value="";showAl()}};
 $("memList").addEventListener("click",e=>{const b=e.target.closest("[data-mem]");if(b){memory.splice(+b.dataset.mem,1);store.set("jv_mem",memory);renderMem()}});
 $("setDlg").addEventListener("close",()=>{key=$("sKey").value.trim();who=$("sName").value.trim()||"주인님";autoListen=$("sAuto").checked;voiceOn=$("sVoice").checked;
   store.set("jv_gkey",key);store.set("jv_name",who);store.set("jv_auto",autoListen);store.set("jv_voice",voiceOn);render()});
 $("mic").onclick=listen;$("reactor").onclick=listen;
 $("askForm").addEventListener("submit",e=>{e.preventDefault();const t=$("ask").value.trim();if(t){$("ask").value="";handle(t,false)}});
 
-render();tick();setInterval(tick,30000);
+renderSongs();render();tick();setInterval(tick,30000);
 try{speechSynthesis.getVoices()}catch(e){}
 if(autoListen&&SR)setTimeout(listen,500);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&autoListen&&SR&&!listening)setTimeout(listen,400)});
