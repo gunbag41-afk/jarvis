@@ -241,21 +241,24 @@ function listen(){
   if(listening){try{rec.stop()}catch(e){}return}
   try{speechSynthesis.cancel()}catch(e){}
   rec=new SR();rec.lang="ko-KR";rec.interimResults=true;rec.maxAlternatives=5;
-  let live=null,final="",alts=[];
+  let live=null,final="",alts=[],conf=1,cancelled=false;
+  const stopOnTap=e=>{if(!e.target.closest("#mic,#reactor")){cancelled=true;try{rec.abort()}catch(x){}}};
+  document.addEventListener("pointerdown",stopOnTap,true);
   rec.onstart=()=>{listening=true;mode("listen");setState("듣고 있어요…")};
-  rec.onresult=e=>{let t="";for(const r of e.results){t+=r[0].transcript;if(r.isFinal){final=t;alts=[...r].slice(1).map(x=>x.transcript)}}
+  rec.onresult=e=>{let t="";for(const r of e.results){t+=r[0].transcript;if(r.isFinal){final=t;conf=r[0].confidence||1;alts=[...r].slice(1).map(x=>x.transcript)}}
     if(!live)live=bubble(t,"me",true);else live.textContent=t};
   rec.onerror=e=>{listening=false;mode("");if(live&&!final){live.remove();live=null}
     setState(e.error==="not-allowed"?"마이크 권한을 허용해주세요 (주소창 왼쪽 자물쇠 → 권한).":e.error==="no-speech"?"말씀이 들리지 않았어요. 마이크를 눌러 다시 말해주세요.":"다시 한 번 마이크를 눌러주세요.")};
-  rec.onend=()=>{listening=false;if(document.body.classList.contains("listen"))mode("");
-    const text=(final||(live&&live.textContent)||"").trim();
-    if(live){live.classList.remove("live");if(!text)live.remove()}
+  rec.onend=()=>{listening=false;document.removeEventListener("pointerdown",stopOnTap,true);if(document.body.classList.contains("listen"))mode("");
+    const text=(final||"").trim();
+    if(cancelled||!text||text.replace(/\s/g,"").length<2||conf<0.35){if(live)live.remove();if(!cancelled&&text)setState("잘 못 들었어요. 마이크를 눌러 다시 말씀해 주세요.");else if(!cancelled)setState("마이크를 누르고 말씀하세요.");else setState("");return}
+    if(live)live.classList.remove("live");
     if(text)handle(text,true,alts);else if(!$("state").textContent.includes("권한"))setState("마이크를 누르고 말씀하세요.")};
   try{rec.start()}catch(e){setState("마이크를 눌러 다시 시도해주세요.")}
 }
 
 /* ---------- 명령 처리 ---------- */
-function open(url,label){setState(label+" 여는 중…");setTimeout(()=>{location.href=url},700)}
+function open(url,label){setState(label+" 여는 중…");try{sessionStorage.setItem("jv_left",Date.now())}catch(e){}setTimeout(()=>{location.href=url},700)}
 function jamo(s){let o="";for(const ch of s){const c=ch.charCodeAt(0)-0xAC00;if(c>=0&&c<11172){o+=String.fromCharCode(0x1100+Math.floor(c/588),0x1161+Math.floor(c%588/28));if(c%28)o+=String.fromCharCode(0x11A7+c%28)}else o+=ch}return o}
 function lev(a,b){const m=a.length,n=b.length;let d=Array.from({length:n+1},(_,j)=>j);for(let i=1;i<=m;i++){let prev=d[0];d[0]=i;for(let j=1;j<=n;j++){const t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=t}}return d[n]}
 const namesOf=a=>[a.n].concat(a.al||[]).map(squash).filter(Boolean);
@@ -291,12 +294,12 @@ async function handle(text,spoken,alts){
   if(/오늘(며칠|날짜|무슨요일)|몇월며칠/.test(k)){const d=new Date();return reply(`오늘은 ${d.getMonth()+1}월 ${d.getDate()}일 ${"일월화수목금토"[d.getDay()]}요일입니다.`)}
   // 음악
   if(/^(멈춰|정지|그만|일시정지|노래꺼|노래멈춰|음악꺼|음악멈춰)/.test(k)&&!audio.paused){audio.pause();return reply("멈췄습니다.")}
-  if(/다음곡|다음노래|넘겨/.test(k))return playSong(cur+1);
-  if(/이전곡|이전노래|앞곡/.test(k))return playSong(cur-1);
-  if(/틀어|재생|들려줘|들려|플레이/.test(k)&&!/유튜브|수노열/.test(k)){
+  if(/다음곡|다음노래|넘겨/.test(k)){const n=nextPlayable(1);return n>=0?playSong(n):playAll()}
+  if(/이전곡|이전노래|앞곡/.test(k)){const n=nextPlayable(-1);return n>=0?playSong(n):playAll()}
+  if(/틀어줘|틀어봐|틀어주|재생해|재생시켜|들려줘|들려주|플레이해/.test(k)&&!/유튜브|수노열/.test(k)){
     const si=findSong(t);
     if(si>=0)return playSong(si);
-    if(/내노래|노래|음악|플레이리스트/.test(k))return playSong(Math.floor(Math.random()*Math.max(1,songs.length)));
+    if(/내노래|노래|음악|플레이리스트/.test(k))return playAll();
   }
   // 문자·전화
   const contact=apps.find(a=>phoneOf(a)&&k.includes(squash(a.n)));
@@ -358,7 +361,8 @@ let unlocked=false;
 function unlockAudio(){if(unlocked||(audio.src&&!audio.paused))return;const had=audio.src;
   if(!had)audio.src=SILENT;audio.play().then(()=>{unlocked=true;if(!had){audio.pause()}}).catch(()=>{})}
 ["pointerdown","touchstart","keydown"].forEach(ev=>document.addEventListener(ev,unlockAudio,{passive:true}));
-function needTap(){$("tapPlay").style.display="block";setState("휴대폰이 자동 재생을 막았어요. ▶ 눌러서 재생을 눌러주세요.");
+function needTap(){$("tapPlay").style.display="block";setState("화면을 아무 데나 한 번 눌러주세요. 바로 재생할게요.");
+  if(voiceOn){try{const u=new SpeechSynthesisUtterance("화면을 한 번만 눌러주시면 바로 재생할게요.");u.lang="ko-KR";speechSynthesis.speak(u)}catch(e){}}
   const once=()=>{document.removeEventListener("pointerdown",once);audio.play().then(()=>{$("tapPlay").style.display="none";setState("재생 중: "+(songs[cur]||{}).n)}).catch(()=>{})};
   document.addEventListener("pointerdown",once)}
 $("tapPlay").onclick=()=>audio.play().then(()=>{$("tapPlay").style.display="none"}).catch(()=>{});
@@ -366,11 +370,14 @@ function songSrc(u){u=u.trim();let m=u.match(/suno\.(?:com|ai)\/song\/([0-9a-f-]
   if(m)return {audio:`https://cdn1.suno.ai/${m[1]}.mp3`,page:`https://suno.com/song/${m[1]}`};
   if(/\.(mp3|m4a|wav|ogg)(\?|$)/i.test(u))return {audio:u,page:u};
   return {audio:null,page:u}}
-function renderSongs(){$("songs").innerHTML=songs.length?songs.map((g,i)=>`<div class="song"><span>${esc(g.n)}</span><button type="button" data-play="${i}">▶</button><button type="button" data-sdel="${i}">×</button></div>`).join(""):"<p><small>아직 노래가 없어요.</small></p>"}
+const playable=g=>!!songSrc(g.u).audio;
+const playableIdx=()=>songs.map((g,i)=>playable(g)?i:-1).filter(i=>i>=0);
+function renderSongs(){$("songs").innerHTML=songs.length?songs.map((g,i)=>`<div class="song"><span>${esc(g.n)}${playable(g)?"":' <small style="color:var(--warn)">· 짧은 공유 링크라 직접 재생 안 됨</small>'}</span><button type="button" data-play="${i}">▶</button><button type="button" data-sdel="${i}">×</button></div>`).join(""):"<p><small>아직 노래가 없어요.</small></p>"}
 function playSong(i,announce){
   if(!songs.length)return reply("내 노래 목록이 비어 있어요. '내 노래'에서 수노 링크를 추가해주세요.");
   cur=(i+songs.length)%songs.length;const g=songs[cur],src=songSrc(g.u);
-  if(!src.audio)return reply(`${g.n}은 링크에서 바로 재생할 수 없어서 수노에서 엽니다.`,()=>open(src.page,g.n));
+  if(!src.audio){reply(`${g.n}은 짧은 공유 링크로 등록돼 있어서 제가 직접 틀 수 없어요. 아래 버튼을 누르면 수노에서 열려요.`);
+    const a=document.createElement("a");a.className="btn";a.href=src.page;a.target="_blank";a.rel="noopener";a.textContent="수노에서 "+g.n+" 열기";a.style.alignSelf="flex-start";$("chat").appendChild(a);$("chat").scrollTop=1e9;return}
   $("player").style.display="block";$("npTitle").textContent="♪ "+g.n;audio.src=src.audio;
   $("tapPlay").style.display="none";
   const ok=()=>{unlocked=true;setState("재생 중: "+g.n)};
@@ -378,8 +385,15 @@ function playSong(i,announce){
   if(announce===false)return go();
   reply(`${g.n} 틀어드릴게요.`,go);
 }
-audio.addEventListener("ended",()=>{if(songs.length>1)playSong(cur+1,false)});
-$("npNext").onclick=()=>playSong(cur+1,false);$("npPrev").onclick=()=>playSong(cur-1,false);
+function nextPlayable(step){const P=playableIdx();if(!P.length)return -1;
+  if(step>0){const n=P.find(i=>i>cur);return n===undefined?P[0]:n}
+  const r=P.filter(i=>i<cur);return r.length?r[r.length-1]:P[P.length-1]}
+function playAll(announce){const P=playableIdx();
+  if(!songs.length)return reply("내 노래 목록이 비어 있어요. 아래 '내 노래'에서 곡 주소를 추가해 주세요.");
+  if(!P.length)return reply("등록된 노래가 모두 짧은 공유 링크라서 제가 직접 틀 수가 없어요. 수노 곡 주소, 그러니까 suno.com/song 으로 시작하는 주소로 다시 등록해 주세요.");
+  playSong(P[Math.floor(Math.random()*P.length)],announce)}
+audio.addEventListener("ended",()=>{const n=nextPlayable(1);if(n>=0&&n!==cur)playSong(n,false)});
+$("npNext").onclick=()=>{const n=nextPlayable(1);if(n>=0)playSong(n,false)};$("npPrev").onclick=()=>{const n=nextPlayable(-1);if(n>=0)playSong(n,false)};
 $("songs").addEventListener("click",e=>{const p=e.target.closest("[data-play]"),d=e.target.closest("[data-sdel]");
   if(p)playSong(+p.dataset.play,false);if(d){songs.splice(+d.dataset.sdel,1);store.set("jv_songs",songs);renderSongs()}});
 $("songAdd").onclick=()=>{$("sgName").value="";$("sgUrl").value="";$("sgBulk").value="";try{$("songDlg").showModal()}catch(e){$("songDlg").setAttribute("open","")}};
@@ -388,7 +402,9 @@ $("songForm").addEventListener("submit",()=>{
   const n=$("sgName").value.trim(),u=$("sgUrl").value.trim();if(n&&u)songs.push({n,u});
   for(const line of $("sgBulk").value.split(/\n+/)){const m=line.match(/(https?:\/\/\S+|[0-9a-f]{8}-[0-9a-f-]{27})/i);if(!m)continue;
     const title=line.replace(m[0],"").replace(/[|,\-–:]+\s*$/,"").replace(/^\s*[|,\-–:]+/,"").trim()||("노래 "+(songs.length+1));songs.push({n:title,u:m[0]})}
-  store.set("jv_songs",songs);renderSongs()});
+  store.set("jv_songs",songs);renderSongs();
+  const bad=songs.filter(g=>!playable(g)).length;
+  setState(bad?`짧은 공유 링크 ${bad}곡은 직접 재생이 안 돼요. suno.com/song/… 주소로 바꿔주세요.`:"노래를 저장했어요. \"내 노래 틀어줘\"라고 말해보세요.")});
 function findSong(t){const k=squash(t);let best=-1,bl=0;songs.forEach((g,i)=>{const n=squash(g.n);if(n&&k.includes(n)&&n.length>bl){best=i;bl=n.length}});
   if(best>=0)return best;
   const head=squash(t.replace(/\s*(노래|곡|을|를|좀)?\s*(틀어|재생|들려|불러)\S*.*$/,""));if(!head)return -1;
@@ -424,7 +440,11 @@ $("askForm").addEventListener("submit",e=>{e.preventDefault();const t=$("ask").v
 renderSongs();render();tick();setInterval(tick,30000);
 try{speechSynthesis.getVoices()}catch(e){}
 if(autoListen&&SR)setTimeout(listen,500);
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&autoListen&&SR&&!listening)setTimeout(listen,400)});
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState!=="visible"||!autoListen||!SR||listening)return;
+  let left=0;try{left=+sessionStorage.getItem("jv_left")||0}catch(e){}
+  if(Date.now()-left<10*60*1000)return;   // 방금 수노·문자 등으로 보내준 뒤 돌아온 거면 저절로 듣지 않기 (주변 노래 소리 오작동 방지)
+  setTimeout(listen,400)});
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
 }
 </script>
