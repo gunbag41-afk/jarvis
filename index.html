@@ -110,7 +110,7 @@ small{color:var(--dim)}
     <input id="ask" placeholder="말 대신 글로 써도 돼요">
     <button class="go" type="submit">보내기</button>
   </form>
-  <p class="hint">예) "수노 열어줘" · "엄마한테 문자 보내줘" · "내 채널 이름은 ○○이야 기억해" · "오늘 날씨 알려줘" · "노래 제목 추천해줘"</p>
+  <p class="hint">예) "수노 열어줘" · "엄마한테 문자 보내줘" · "내 채널 이름은 ○○이야 기억해" · "오늘 날씨 알려줘" · "내일 미세먼지 어때?" · "노래 제목 추천해줘"</p>
 
   <div id="player" style="display:none;margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--panel)">
     <div style="display:flex;align-items:center;gap:10px"><b id="npTitle" style="flex:1;color:var(--cy)">재생 중</b>
@@ -306,6 +306,39 @@ async function findPlace(name){
     if(j.results&&j.results[0]){const g=j.results[0];return{lat:g.latitude,lon:g.longitude,name:g.name}}}catch(e){}
   return null;
 }
+async function getLoc(place){
+  let loc=null,miss="";
+  if(place){loc=await findPlace(place);if(!loc)miss=`"${place}" 지역은 못 찾아서 지금 계신 곳 기준으로 알려드릴게요.\n`}
+  if(!loc){const p=await myPos();
+    if(p)loc={lat:p[0],lon:p[1],name:await placeName(p[0],p[1])};
+    else loc={lat:CITY["서울"][0],lon:CITY["서울"][1],name:"서울(위치 허용이 꺼져 있어 서울 기준)"}}
+  return {loc,miss};
+}
+// 미세먼지 (Open-Meteo 대기질, 무료·키 없음) — 한국 환경부 기준으로 등급 표시
+const PM10G=v=>v<=30?"좋음":v<=80?"보통":v<=150?"나쁨":"매우 나쁨";
+const PM25G=v=>v<=15?"좋음":v<=35?"보통":v<=75?"나쁨":"매우 나쁨";
+async function air(day,place){
+  day=Math.max(0,Math.min(2,day|0));
+  mode("think");setState("미세먼지 확인하는 중…");
+  const {loc,miss}=await getLoc((place||"").trim());
+  try{
+    const u=`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${loc.lat}&longitude=${loc.lon}&hourly=pm10,pm2_5&timezone=Asia%2FSeoul&forecast_days=3`;
+    const j=await (await fetch(u)).json();mode("");
+    const h=j.hourly,want=new Date(Date.now()+day*864e5).toLocaleDateString("sv-SE",{timeZone:"Asia/Seoul"});
+    const now=new Date().toLocaleString("sv-SE",{timeZone:"Asia/Seoul"}).slice(0,13).replace(" ","T");
+    let p10=[],p25=[],i0=-1;
+    h.time.forEach((t,i)=>{if(t.startsWith(want)){if(day>0||t.slice(0,13)>=now){if(h.pm10[i]!=null)p10.push(h.pm10[i]);if(h.pm2_5[i]!=null)p25.push(h.pm2_5[i])}}if(t.slice(0,13)===now)i0=i});
+    if(!p10.length){return reply("미세먼지 정보를 가져오지 못했어요. 잠시 후 다시 말씀해 주세요.")}
+    const avg=a=>Math.round(a.reduce((x,y)=>x+y,0)/a.length),mx=a=>Math.round(Math.max(...a));
+    const nm=josa(loc.name,"은","는"),dn=["오늘","내일","모레"][day];
+    let msg="";
+    if(day===0&&i0>=0&&h.pm10[i0]!=null)msg=`지금 ${nm} 미세먼지 ${PM10G(h.pm10[i0])}(${Math.round(h.pm10[i0])}), 초미세먼지 ${PM25G(h.pm2_5[i0])}(${Math.round(h.pm2_5[i0])})예요.\n`;
+    msg+=`${dn}${day?" "+nm:""} 미세먼지는 평균 ${PM10G(avg(p10))}(${avg(p10)}), 초미세먼지는 평균 ${PM25G(avg(p25))}(${avg(p25)})예요.`;
+    const worst=Math.max(["좋음","보통","나쁨","매우 나쁨"].indexOf(PM10G(mx(p10))),["좋음","보통","나쁨","매우 나쁨"].indexOf(PM25G(mx(p25))));
+    msg+=worst>=2?"\n나쁜 시간이 있어요. 마스크 챙기시고, 환기는 짧게 하세요.":worst===1?"\n무난한 편이에요.":"\n공기가 깨끗해요. 환기하기 좋은 날이에요.";
+    return reply(miss+msg);
+  }catch(e){mode("");return reply("미세먼지 정보를 가져오지 못했어요. 인터넷 연결을 확인하고 다시 말씀해 주세요.")}
+}
 async function weather(t,k,opt){
   let day=/모레/.test(k)?2:/내일/.test(k)?1:0;
   let q=/우산|비와|비오|비올|눈와|눈오|눈올/.test(k)?"umbrella":/추워|춥|더워|덥|몇도|기온/.test(k)?"temp":"all";
@@ -317,12 +350,7 @@ async function weather(t,k,opt){
   if(place.length<2)place="";
   if(opt){day=Math.max(0,Math.min(2,opt.day|0));place=(opt.place||"").trim();q=opt.q||"all"}
   mode("think");setState("날씨 확인하는 중…");
-  let loc=null;
-  let miss="";
-  if(place){loc=await findPlace(place);if(!loc)miss=`"${place}" 지역은 못 찾아서 지금 계신 곳 기준으로 알려드릴게요.\n`}
-  if(!loc){const p=await myPos();
-    if(p)loc={lat:p[0],lon:p[1],name:await placeName(p[0],p[1])};
-    else loc={lat:CITY["서울"][0],lon:CITY["서울"][1],name:"서울(위치 허용이 꺼져 있어 서울 기준)"}}
+  const {loc,miss}=await getLoc(place);
   try{
     const u=`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FSeoul&forecast_days=3`;
     const j=await (await fetch(u)).json();mode("");
@@ -358,9 +386,9 @@ async function understand(t){
 열 수 있는 앱: ${appList.join(", ")||"없음"}
 연락처: ${people.join(", ")||"없음"}
 이 말이 무엇을 원하는지 아래 JSON 하나로만 답해.
-{"intent":"weather|music_play|music_stop|music_next|music_prev|open_app|sms|call|search|remember|recall|time|date|chat",
- "day":0,          // 날씨: 오늘0 내일1 모레2
- "place":"",       // 날씨: 사용자가 말한 지역(시·군·구, 예 "부산"). 내 위치·여기·우리동네·말 안 함이면 ""
+{"intent":"weather|air|music_play|music_stop|music_next|music_prev|open_app|sms|call|search|remember|recall|time|date|chat",
+ "day":0,          // 날씨·미세먼지: 오늘0 내일1 모레2
+ "place":"",       // 날씨·미세먼지: 사용자가 말한 지역(시·군·구, 예 "부산"). 내 위치·여기·우리동네·말 안 함이면 ""
  "q":"all",        // 날씨: 우산·비·눈 질문이면 "umbrella", 춥다·덥다·옷차림·기온 질문이면 "temp", 그 외 "all"
  "song":"",        // music_play: 등록된 노래 중 정확한 제목, 특정 곡이 아니면 ""
  "app":"",         // open_app: 앱 목록 중 정확한 이름
@@ -368,7 +396,7 @@ async function understand(t){
  "message":"",     // sms: 보낼 내용
  "query":"",       // search: 검색어
  "fact":""}        // remember: 기억할 내용
-규칙: 날씨·기온·비·눈·옷차림·외출 준비 질문은 weather. 일반 대화·질문·추천·상담은 chat. 확실하지 않으면 chat.`;
+규칙: 날씨·기온·비·눈·옷차림·외출 준비 질문은 weather. 미세먼지·초미세먼지·공기질·황사·마스크·환기 질문은 air. 일반 대화·질문·추천·상담은 chat. 확실하지 않으면 chat.`;
   const sys="너는 한국어 음성 명령을 분석해 JSON만 출력하는 도우미다.",c=[{role:"user",parts:[{text:prompt}]}];
   const cfg={temperature:0,responseMimeType:"application/json",maxOutputTokens:1024};
   let ans;
@@ -379,7 +407,8 @@ async function understand(t){
 }
 async function doIntent(j,t,k){
   const it=j&&j.intent;
-  if(it==="weather")return weather(t,k,{day:j.day,place:j.place,q:j.q}),true;
+  if(it==="weather"){weather(t,k,{day:j.day,place:j.place,q:j.q});return true}
+  if(it==="air"){air(j.day,j.place);return true}
   if(it==="music_stop"){audio.pause();reply("멈췄습니다.");return true}
   if(it==="music_next"){const n=nextPlayable(1);n>=0?playSong(n):playAll();return true}
   if(it==="music_prev"){const n=nextPlayable(-1);n>=0?playSong(n):playAll();return true}
@@ -422,9 +451,11 @@ async function handle(text,spoken,alts){
     try{const j=await understand(t);mode("");
       if(j&&j.intent&&j.intent!=="chat"&&await doIntent(j,t,k))return;
       if(j&&j.intent==="chat")return talk(t);
-    }catch(e){mode("")}
+    }catch(e){mode("");console.warn("understand 실패",e);setState("AI 이해 실패("+String(e.message||e).slice(0,40)+") → 기본 규칙으로 처리")}
   }
   // (AI를 못 쓸 때) 단어 규칙으로 처리
+  // 미세먼지
+  if(/미세먼지|초미세|공기질|공기어때|황사|대기질/.test(k)){const d=/모레/.test(k)?2:/내일/.test(k)?1:0;const pl=(t.match(/^(.*?)\s*(?:오늘|내일|모레|지금)?\s*(?:의\s*)?(?:미세먼지|초미세|공기|황사|대기)/)||[])[1]||"";return air(d,pl.replace(/(오늘|내일|모레|지금|여기|우리|동네|은|는|의)/g," ").trim().length>=2?pl.replace(/(오늘|내일|모레|지금|여기|우리|동네|은|는|의)/g," ").trim():"")}
   // 날씨
   if(/날씨|기온|몇도|우산|비와|비오|비올|눈와|눈오|눈올|추워|더워|춥|덥/.test(k)&&!/검색/.test(k))return weather(t,k);
   // 음악
