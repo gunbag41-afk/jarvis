@@ -301,18 +301,26 @@ const josa=(w,a,b)=>{const c=w.charCodeAt(w.length-1);return w+((c>=0xAC00&&c<=0
 async function findPlace(name){
   const n=name.replace(/(시|도|군|구)$/,"");
   if(CITY[n])return{lat:CITY[n][0],lon:CITY[n][1],name:n};
+  for(const w of name.split(/\s+/).reverse()){const x=w.replace(/(시|군)$/,"");if(CITY[x])return{lat:CITY[x][0],lon:CITY[x][1],name:name}}
   try{const r=await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=1&language=ko`);const j=await r.json();
     if(j.results&&j.results[0]){const g=j.results[0];return{lat:g.latitude,lon:g.longitude,name:g.name}}}catch(e){}
   return null;
 }
-async function weather(t,k){
-  const day=/모레/.test(k)?2:/내일/.test(k)?1:0;
+async function weather(t,k,opt){
+  let day=/모레/.test(k)?2:/내일/.test(k)?1:0;
+  let q=/우산|비와|비오|비올|눈와|눈오|눈올/.test(k)?"umbrella":/추워|춥|더워|덥|몇도|기온/.test(k)?"temp":"all";
   let place=(t.match(/^(.*?)\s*(?:의)?\s*(?:오늘|내일|모레|지금|현재)?\s*(?:날씨|기온|몇\s*도|비|눈|우산|추워|더워|춥|덥)/)||[])[1]||"";
-  place=place.replace(/(오늘|내일|모레|지금|현재|우리|여기|동네|의)/g,"").trim();
+  place=place.replace(/(내가|제가|나|저)?\s*(지금\s*)?(있는|사는|계신)\s*(곳|데|동네|지역)/g," ")
+    .replace(/(여기|이곳|거기|우리\s*동네|우리\s*집|동네|집|근처|주변)/g," ")
+    .replace(/(오늘|내일|모레|지금|현재|우리)/g," ")
+    .replace(/(은|는|도|이|가|의|에|에서|쪽)(?=\s|$)/g," ").replace(/\s+/g," ").trim();
+  if(place.length<2)place="";
+  if(opt){day=Math.max(0,Math.min(2,opt.day|0));place=(opt.place||"").trim();q=opt.q||"all"}
   mode("think");setState("날씨 확인하는 중…");
   let loc=null;
-  if(place){loc=await findPlace(place);if(!loc){mode("");return reply(`"${place}" 지역을 찾지 못했어요. 서울, 부산처럼 도시 이름으로 말씀해 주세요.`)}}
-  else{const p=await myPos();
+  let miss="";
+  if(place){loc=await findPlace(place);if(!loc)miss=`"${place}" 지역은 못 찾아서 지금 계신 곳 기준으로 알려드릴게요.\n`}
+  if(!loc){const p=await myPos();
     if(p)loc={lat:p[0],lon:p[1],name:await placeName(p[0],p[1])};
     else loc={lat:CITY["서울"][0],lon:CITY["서울"][1],name:"서울(위치 허용이 꺼져 있어 서울 기준)"}}
   try{
@@ -323,24 +331,69 @@ async function weather(t,k){
     const lo=r(d.temperature_2m_min[day]),hi=r(d.temperature_2m_max[day]),sky=WMO(d.weather_code[day]);
     const nm=josa(loc.name,"은","는");
     let msg="";
-    if(/우산|비와|비오|비올|눈와|눈오|눈올/.test(k)){
+    if(q==="umbrella"){
       msg=pr>=50?`네, ${dn} ${nm} 비나 눈 올 확률이 ${pr}%예요. 우산 꼭 챙기세요.`
          :pr>=30?`${dn} ${nm} 비나 눈 올 확률이 ${pr}%예요. 혹시 모르니 작은 우산이 있으면 좋아요.`
          :`아니요, ${dn} ${nm} 비나 눈 올 확률이 ${pr}%라서 우산은 필요 없어요. (${sky})`;
-      return reply(msg);
+      return reply(miss+msg);
     }
-    if(/추워|춥|더워|덥|몇도|기온/.test(k)){
+    if(q==="temp"){
       msg=(day===0?`지금 ${nm} ${r(j.current.temperature_2m)}도, 체감 ${r(j.current.apparent_temperature)}도예요.\n`:"")+`${dn} 최저 ${lo}도, 최고 ${hi}도예요.`;
       if(lo<=-5)msg+="\n많이 추워요. 두꺼운 외투 챙기세요.";else if(lo<=3)msg+="\n쌀쌀하니 따뜻하게 입으세요.";else if(hi>=30)msg+="\n더우니 물 자주 드세요.";else msg+="\n활동하기 괜찮은 날씨예요.";
-      return reply(msg);
+      return reply(miss+msg);
     }
     if(day===0){const c=j.current;msg=`지금 ${nm} ${WMO(c.weather_code)}, ${r(c.temperature_2m)}도예요. 체감 온도는 ${r(c.apparent_temperature)}도입니다.\n`}
     msg+=`${dn}${day?" "+nm:""} ${sky}, 최저 ${lo}도, 최고 ${hi}도, 비나 눈 올 확률은 ${pr}%예요.`;
     if(pr>=50)msg+="\n우산 꼭 챙기세요.";else if(pr>=30)msg+="\n혹시 모르니 작은 우산이 있으면 좋아요.";
     if(lo<=-5)msg+="\n많이 추워요. 두꺼운 외투 챙기세요.";else if(lo<=3)msg+="\n쌀쌀하니 따뜻하게 입으세요.";
     if(hi>=30)msg+="\n더우니 물 자주 드세요.";
-    return reply(msg);
+    return reply(miss+msg);
   }catch(e){mode("");return reply("날씨 정보를 가져오지 못했어요. 인터넷 연결을 확인하고 다시 말씀해 주세요.")}
+}
+// ---------- AI가 말뜻 이해하기 (Gemini) ----------
+async function understand(t){
+  const songList=songs.map(g=>g.n).slice(0,80),appList=apps.filter(a=>!phoneOf(a)).map(a=>a.n),people=apps.filter(a=>phoneOf(a)).map(a=>a.n);
+  const prompt=`음성 인식으로 받아 적은 말이라 발음·띄어쓰기가 틀릴 수 있어: "${t}"
+등록된 노래: ${songList.join(", ")||"없음"}
+열 수 있는 앱: ${appList.join(", ")||"없음"}
+연락처: ${people.join(", ")||"없음"}
+이 말이 무엇을 원하는지 아래 JSON 하나로만 답해.
+{"intent":"weather|music_play|music_stop|music_next|music_prev|open_app|sms|call|search|remember|recall|time|date|chat",
+ "day":0,          // 날씨: 오늘0 내일1 모레2
+ "place":"",       // 날씨: 사용자가 말한 지역(시·군·구, 예 "부산"). 내 위치·여기·우리동네·말 안 함이면 ""
+ "q":"all",        // 날씨: 우산·비·눈 질문이면 "umbrella", 춥다·덥다·옷차림·기온 질문이면 "temp", 그 외 "all"
+ "song":"",        // music_play: 등록된 노래 중 정확한 제목, 특정 곡이 아니면 ""
+ "app":"",         // open_app: 앱 목록 중 정확한 이름
+ "contact":"",     // sms/call: 연락처 중 정확한 이름
+ "message":"",     // sms: 보낼 내용
+ "query":"",       // search: 검색어
+ "fact":""}        // remember: 기억할 내용
+규칙: 날씨·기온·비·눈·옷차림·외출 준비 질문은 weather. 일반 대화·질문·추천·상담은 chat. 확실하지 않으면 chat.`;
+  const sys="너는 한국어 음성 명령을 분석해 JSON만 출력하는 도우미다.",c=[{role:"user",parts:[{text:prompt}]}];
+  const cfg={temperature:0,responseMimeType:"application/json",maxOutputTokens:1024};
+  let ans;
+  try{ans=await gemini(c,sys,Object.assign({thinkingConfig:{thinkingBudget:0}},cfg))}   // 빠르게: 생각 끄기
+  catch(e){ans=await gemini(c,sys,cfg)}
+  const m=ans.match(/\{[\s\S]*\}/);
+  return JSON.parse(m?m[0]:ans);
+}
+async function doIntent(j,t,k){
+  const it=j&&j.intent;
+  if(it==="weather")return weather(t,k,{day:j.day,place:j.place,q:j.q}),true;
+  if(it==="music_stop"){audio.pause();reply("멈췄습니다.");return true}
+  if(it==="music_next"){const n=nextPlayable(1);n>=0?playSong(n):playAll();return true}
+  if(it==="music_prev"){const n=nextPlayable(-1);n>=0?playSong(n):playAll();return true}
+  if(it==="music_play"){const si=j.song?songs.findIndex(g=>g.n===j.song):-1;si>=0?playSong(si):playAll();return true}
+  if(it==="open_app"){const a=apps.find(x=>x.n===j.app);if(a){learn(a,t);reply(`${a.n} 열겠습니다.`,()=>open(fixUrl(a.u),a.n));return true}return false}
+  if(it==="sms"||it==="call"){const c=apps.find(x=>x.n===j.contact&&phoneOf(x));
+    if(it==="sms"){if(c){reply(`${c.n}에게 보낼 문자를 준비합니다.`,()=>open("sms:"+phoneOf(c)+(j.message?"?body="+encodeURIComponent(j.message):""),"문자"))}else reply("문자 앱을 엽니다.",()=>open("sms:","문자"));return true}
+    if(c){reply(`${c.n}에게 전화를 겁니다.`,()=>open("tel:"+phoneOf(c),"전화"))}else reply("전화 앱을 엽니다.",()=>open("tel:","전화"));return true}
+  if(it==="search"&&j.query){reply(`"${j.query}" 검색하겠습니다.`,()=>open("https://www.google.com/search?q="+encodeURIComponent(j.query),"검색"));return true}
+  if(it==="remember"&&j.fact){memory.push(j.fact);store.set("jv_mem",memory);reply(`기억했습니다. "${j.fact}"`);return true}
+  if(it==="recall"){reply(memory.length?"기억하고 있는 것은 이렇습니다.\n- "+memory.join("\n- "):"아직 기억하고 있는 것이 없습니다.");return true}
+  if(it==="time"){const d=new Date(),h=d.getHours();reply(`지금은 ${h<12?"오전":"오후"} ${h%12||12}시 ${d.getMinutes()}분입니다.`);return true}
+  if(it==="date"){const d=new Date();reply(`오늘은 ${d.getMonth()+1}월 ${d.getDate()}일 ${"일월화수목금토"[d.getDay()]}요일입니다.`);return true}
+  return false;
 }
 async function routeApp(t){
   const list=apps.filter(a=>!phoneOf(a)).map(a=>a.n);
@@ -359,6 +412,19 @@ async function handle(text,spoken,alts){
   // 시간·날짜
   if(/몇시|지금시간/.test(k)){const d=new Date();const h=d.getHours();return reply(`지금은 ${h<12?"오전":"오후"} ${h%12||12}시 ${d.getMinutes()}분입니다.`)}
   if(/오늘(며칠|날짜|무슨요일)|몇월며칠/.test(k)){const d=new Date();return reply(`오늘은 ${d.getMonth()+1}월 ${d.getDate()}일 ${"일월화수목금토"[d.getDay()]}요일입니다.`)}
+  // 확실한 짧은 명령은 바로 처리 (빠름)
+  if(/^(멈춰|정지|그만|일시정지|노래꺼|노래멈춰|음악꺼|음악멈춰)$/.test(k)&&!audio.paused){audio.pause();return reply("멈췄습니다.")}
+  if(/^(다음곡|다음노래|넘겨)/.test(k)){const n=nextPlayable(1);return n>=0?playSong(n):playAll()}
+  {const a0=findApp(t,false);if(a0&&/^.{0,12}(열어|켜|실행)/.test(k)&&namesOf(a0).some(n=>k.includes(n)))return reply(`${a0.n} 열겠습니다.`,()=>open(fixUrl(a0.u),a0.n))}
+  // 나머지는 AI가 말뜻을 이해해서 처리 (Gemini 키가 있을 때)
+  if(key){
+    mode("think");setState("알아듣는 중…");
+    try{const j=await understand(t);mode("");
+      if(j&&j.intent&&j.intent!=="chat"&&await doIntent(j,t,k))return;
+      if(j&&j.intent==="chat")return talk(t);
+    }catch(e){mode("")}
+  }
+  // (AI를 못 쓸 때) 단어 규칙으로 처리
   // 날씨
   if(/날씨|기온|몇도|우산|비와|비오|비올|눈와|눈오|눈올|추워|더워|춥|덥/.test(k)&&!/검색/.test(k))return weather(t,k);
   // 음악
@@ -393,6 +459,9 @@ async function handle(text,spoken,alts){
   // 검색
   m=t.match(/^(.+?)\s*(?:검색해줘|검색해|찾아줘|검색)$/);
   if(m)return reply(`"${m[1]}" 검색하겠습니다.`,()=>open("https://www.google.com/search?q="+encodeURIComponent(m[1]),"검색"));
+  return talk(t);
+}
+async function talk(t){
   // 대화 (Gemini)
   if(!key&&!pcUrl)return reply("대화를 하려면 설정에서 Gemini 키나 PC 자비스 주소를 넣어주세요. 앱 열기, 문자, 전화, 기억하기는 없이도 됩니다.");
   mode("think");setState("생각하는 중…");
