@@ -110,7 +110,7 @@ small{color:var(--dim)}
     <input id="ask" placeholder="말 대신 글로 써도 돼요">
     <button class="go" type="submit">보내기</button>
   </form>
-  <p class="hint">예) "수노 열어줘" · "엄마한테 문자 보내줘" · "내 채널 이름은 ○○이야 기억해" · "노래 제목 추천해줘"</p>
+  <p class="hint">예) "수노 열어줘" · "엄마한테 문자 보내줘" · "내 채널 이름은 ○○이야 기억해" · "오늘 날씨 알려줘" · "노래 제목 추천해줘"</p>
 
   <div id="player" style="display:none;margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--panel)">
     <div style="display:flex;align-items:center;gap:10px"><b id="npTitle" style="flex:1;color:var(--cy)">재생 중</b>
@@ -283,6 +283,49 @@ function findApp(t,fuzzy){
 }
 function learn(app,heard){const h=squash(heard.replace(/\s*(좀|을|를|앱|어플)?\s*(열어|켜|실행|틀어|들어가|보여)\S*.*$/,""));
   if(h&&!namesOf(app).includes(h)){app.al=(app.al||[]).concat(h);store.set("jv_apps",apps)}}
+// ---------- 날씨 (Open-Meteo, 무료·키 없음) ----------
+const CITY={"서울":[37.5665,126.978],"부산":[35.1796,129.0756],"대구":[35.8714,128.6014],"인천":[37.4563,126.7052],"광주":[35.1595,126.8526],"대전":[36.3504,127.3845],"울산":[35.5384,129.3114],"세종":[36.48,127.289],"수원":[37.2636,127.0286],"성남":[37.42,127.1265],"고양":[37.6584,126.832],"용인":[37.2411,127.1776],"창원":[35.2281,128.6811],"청주":[36.6424,127.489],"전주":[35.8242,127.148],"천안":[36.8151,127.1139],"포항":[36.019,129.3435],"제주":[33.4996,126.5312],"서귀포":[33.2541,126.56],"강릉":[37.7519,128.8761],"춘천":[37.8813,127.7298],"원주":[37.3422,127.9202],"여수":[34.7604,127.6622],"경주":[35.8562,129.2247],"김해":[35.2285,128.8894],"평택":[36.9921,127.1129],"안산":[37.3219,126.8309],"화성":[37.1995,126.8312],"부천":[37.5034,126.766],"남양주":[37.636,127.2165],"의정부":[37.738,127.0337],"파주":[37.76,126.78],"김포":[37.6153,126.7156],"속초":[38.207,128.5918],"목포":[34.8118,126.3922],"순천":[34.9506,127.4872],"구미":[36.1195,128.3446],"진주":[35.18,128.1076],"거제":[34.8806,128.6211],"양산":[35.335,129.0373],"안동":[36.5684,128.7294],"군산":[35.9676,126.7369],"익산":[35.9483,126.9577]};
+const WMO=c=>c===0?"맑음":c<=2?"구름 조금":c===3?"흐림":c<=48?"안개":c<=57?"이슬비":c<=67?"비":c<=77?"눈":c<=82?"소나기":c<=86?"눈":"천둥번개";
+function myPos(){return new Promise(res=>{
+  const last=store.get("jv_pos",null);
+  if(!navigator.geolocation)return res(last);
+  navigator.geolocation.getCurrentPosition(p=>{const v=[p.coords.latitude,p.coords.longitude];store.set("jv_pos",v);res(v)},()=>res(last),{timeout:8000,maximumAge:600000});
+})}
+async function placeName(lat,lon){
+  try{const r=await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=ko`);const j=await r.json();
+    return [j.city,j.locality].filter((x,i,a)=>x&&a.indexOf(x)===i).join(" ")||"지금 계신 곳"}catch(e){return "지금 계신 곳"}
+}
+async function findPlace(name){
+  const n=name.replace(/(시|도|군|구)$/,"");
+  if(CITY[n])return{lat:CITY[n][0],lon:CITY[n][1],name:n};
+  try{const r=await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=1&language=ko`);const j=await r.json();
+    if(j.results&&j.results[0]){const g=j.results[0];return{lat:g.latitude,lon:g.longitude,name:g.name}}}catch(e){}
+  return null;
+}
+async function weather(t,k){
+  const day=/모레/.test(k)?2:/내일/.test(k)?1:0;
+  let place=(t.match(/^(.*?)\s*(?:의)?\s*(?:오늘|내일|모레|지금|현재)?\s*(?:날씨|기온|몇\s*도|비|눈|우산|추워|더워|춥|덥)/)||[])[1]||"";
+  place=place.replace(/(오늘|내일|모레|지금|현재|우리|여기|동네|의)/g,"").trim();
+  mode("think");setState("날씨 확인하는 중…");
+  let loc=null;
+  if(place){loc=await findPlace(place);if(!loc){mode("");return reply(`"${place}" 지역을 찾지 못했어요. 서울, 부산처럼 도시 이름으로 말씀해 주세요.`)}}
+  else{const p=await myPos();
+    if(p)loc={lat:p[0],lon:p[1],name:await placeName(p[0],p[1])};
+    else loc={lat:CITY["서울"][0],lon:CITY["서울"][1],name:"서울(위치 허용이 꺼져 있어 서울 기준)"}}
+  try{
+    const u=`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FSeoul&forecast_days=3`;
+    const j=await (await fetch(u)).json();mode("");
+    const d=j.daily,r=Math.round,pr=d.precipitation_probability_max[day]??0;
+    const dn=["오늘","내일","모레"][day];
+    let msg="";
+    if(day===0){const c=j.current;msg=`지금 ${loc.name}은 ${WMO(c.weather_code)}, ${r(c.temperature_2m)}도예요. 체감 온도는 ${r(c.apparent_temperature)}도입니다.\n`}
+    msg+=`${dn}${day?" "+loc.name+"은":""} ${WMO(d.weather_code[day])}, 최저 ${r(d.temperature_2m_min[day])}도, 최고 ${r(d.temperature_2m_max[day])}도, 비나 눈 올 확률은 ${pr}%예요.`;
+    if(pr>=50)msg+="\n우산 꼭 챙기세요.";else if(pr>=30)msg+="\n혹시 모르니 작은 우산이 있으면 좋아요.";
+    if(d.temperature_2m_min[day]<=-5)msg+="\n많이 추워요. 두꺼운 외투 챙기세요.";else if(d.temperature_2m_min[day]<=3)msg+="\n쌀쌀하니 따뜻하게 입으세요.";
+    if(d.temperature_2m_max[day]>=30)msg+="\n더우니 물 자주 드세요.";
+    return reply(msg);
+  }catch(e){mode("");return reply("날씨 정보를 가져오지 못했어요. 인터넷 연결을 확인하고 다시 말씀해 주세요.")}
+}
 async function routeApp(t){
   const list=apps.filter(a=>!phoneOf(a)).map(a=>a.n);
   const ans=await gemini([{role:"user",parts:[{text:`음성 인식으로 받아 적은 말이라 발음이 틀릴 수 있어: "${t}"\n열 수 있는 앱 목록: ${list.join(", ")}\n이 말이 목록 중 어떤 앱을 열어달라는 뜻인지 골라. 확실하지 않으면 null.\nJSON만 답해: {"app":"앱이름 또는 null"}`}]}],
@@ -300,6 +343,8 @@ async function handle(text,spoken,alts){
   // 시간·날짜
   if(/몇시|지금시간/.test(k)){const d=new Date();const h=d.getHours();return reply(`지금은 ${h<12?"오전":"오후"} ${h%12||12}시 ${d.getMinutes()}분입니다.`)}
   if(/오늘(며칠|날짜|무슨요일)|몇월며칠/.test(k)){const d=new Date();return reply(`오늘은 ${d.getMonth()+1}월 ${d.getDate()}일 ${"일월화수목금토"[d.getDay()]}요일입니다.`)}
+  // 날씨
+  if(/날씨|기온|몇도|우산|비와|비오|비올|눈와|눈오|눈올|추워|더워|춥|덥/.test(k)&&!/검색/.test(k))return weather(t,k);
   // 음악
   if(/^(멈춰|정지|그만|일시정지|노래꺼|노래멈춰|음악꺼|음악멈춰)/.test(k)&&!audio.paused){audio.pause();return reply("멈췄습니다.")}
   if(/다음곡|다음노래|넘겨/.test(k)){const n=nextPlayable(1);return n>=0?playSong(n):playAll()}
